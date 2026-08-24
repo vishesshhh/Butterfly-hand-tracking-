@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deep Woods Aether Wing</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #000; /* Fallback background before camera loads */
+        }
+
+        /* Full-screen webcam feed */
+        #input_video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            transform: scaleX(-1); /* Mirror the feed */
+            z-index: 1;
+        }
+
+        /* Overlay canvas on top of the video */
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 2;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none; /* Lets clicks pass through to the video if needed */
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: rgba(255, 255, 255, 0.95);
+            pointer-events: none;
+            z-index: 10;
+            text-shadow: 0 2px 8px rgba(0,0,0,0.9); /* Strengthened shadow for visibility over camera */
+        }
+
+        h1 {
+            font-weight: 400;
+            margin: 0;
+            font-size: 1.8rem;
+            letter-spacing: 2px;
+            font-family: 'Georgia', serif;
+            color: #dcedc8;
+        }
+
+        p {
+            margin: 5px 0 0 0;
+            font-size: 1rem;
+            opacity: 0.9;
+            font-weight: 300;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #dcedc8;
+            font-size: 1.2rem;
+            z-index: 20;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.8);
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.5; }
+            50% { opacity: 1; }
+            100% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <h1>Aurora Butterfly</h1>
+        <p>Move hand to fly • Show 'V' (Peace) to change color</p>
+    </div>
+
+    <div id="loading-msg" class="loading">Awakening the Forest...</div>
+
+    <!-- Video feed acts as the full background now -->
+    <video id="input_video" autoplay playsinline></video>
+    <canvas id="output_canvas"></canvas>
+
+<script>
+const canvas = document.getElementById('output_canvas');
+const ctx = canvas.getContext('2d');
+const videoElement = document.getElementById('input_video');
+const loadingMsg = document.getElementById('loading-msg');
+
+let width, height;
+let particles = [];
+
+// Butterfly State
+const butterfly = {
+    x: window.innerWidth / 2,
+    y: window.innerHeight / 2,
+    targetX: window.innerWidth / 2,
+    targetY: window.innerHeight / 2,
+    vx: 0,
+    vy: 0,
+    angle: -Math.PI / 2,
+    flapSpeed: 0,
+    flapPhase: 0,
+    colorHue: 45, // Gold/Orange default
+    targetHue: 45,
+    scale: 1,
+    isVGesture: false
+};
+
+// Resize Handling
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+/**
+ * ------------------------------------------------------------------
+ * MEDIAPIPE HAND TRACKING SETUP
+ * ------------------------------------------------------------------
+ */
+const hands = new Hands({locateFile: (file) => {
+    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+}});
+
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.7
+});
+
+hands.onResults(onResults);
+
+// Setup Camera
+const camera = new Camera(videoElement, {
+    onFrame: async () => {
+        await hands.send({image: videoElement});
+    },
+    width: 1280, // Increased resolution for better full-screen quality
+    height: 720
+});
+camera.start();
+
+/**
+ * ------------------------------------------------------------------
+ * GESTURE LOGIC & PHYSICS
+ * ------------------------------------------------------------------
+ */
+function onResults(results) {
+    loadingMsg.style.display = 'none';
+
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const landmarks = results.multiHandLandmarks[0];
+        
+        // 1. POSITION TRACKING
+        const handX = (1 - landmarks[9].x) * width; 
+        const handY = landmarks[9].y * height;
+
+        butterfly.targetX = handX;
+        butterfly.targetY = handY;
+
+        // 2. GESTURE DETECTION (The 'V' / Peace Sign)
+        const isIndexUp = landmarks[8].y < landmarks[6].y;
+        const isMiddleUp = landmarks[12].y < landmarks[10].y;
+        const isRingDown = landmarks[16].y > landmarks[14].y;
+        const isPinkyDown = landmarks[20].y > landmarks[18].y;
+
+        if (isIndexUp && isMiddleUp && isRingDown && isPinkyDown) {
+            if (!butterfly.isVGesture) {
+                // Trigger color change
+                butterfly.targetHue = (butterfly.targetHue + 60) % 360; 
+                createMagicSparkles(butterfly.x, butterfly.y, butterfly.colorHue);
+            }
+            butterfly.isVGesture = true;
+        } else {
+            butterfly.isVGesture = false;
+        }
+    }
+}
+
+/**
+ * ------------------------------------------------------------------
+ * RENDERING ENGINE
+ * ------------------------------------------------------------------
+ */
+
+// Fireflies / Spores System
+class Firefly {
+    constructor() {
+        this.reset();
+        this.y = Math.random() * height; 
+    }
+    reset() {
+        this.x = Math.random() * width;
+        this.y = height + 10;
+        this.size = Math.random() * 2 + 0.5;
+        this.speedY = Math.random() * 0.3 + 0.1; // Slow float
+        this.speedX = (Math.random() - 0.5) * 0.3; 
+        this.opacity = 0;
+        this.opacitySpeed = 0.01 + Math.random() * 0.02;
+        this.maxOpacity = 0.5 + Math.random() * 0.3;
+        this.cycle = Math.random() * Math.PI * 2;
+    }
+    update() {
+        this.y -= this.speedY;
+        this.x += Math.sin(this.y * 0.01) * 0.5 + this.speedX;
+        this.cycle += 0.05;
+        
+        this.opacity = (Math.sin(this.cycle) + 1) / 2 * this.maxOpacity;
+
+        if (this.y < -10) this.reset();
+    }
+    draw() {
+        // More greenish/yellow tint for forest spores
+        ctx.fillStyle = `rgba(220, 255, 180, ${this.opacity})`; 
+        ctx.shadowBlur = 5;
+        ctx.shadowColor = `rgba(200, 255, 100, ${this.opacity})`;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0; 
+    }
+}
+
+// Create particles
+particles = [];
+for(let i=0; i<60; i++) particles.push(new Firefly());
+
+// Magic Sparkles for Gesture Feedback
+let sparkles = [];
+function createMagicSparkles(x, y, hue) {
+    for(let i=0; i<20; i++) {
+        sparkles.push({
+            x: x, y: y,
+            vx: (Math.random() - 0.5) * 10,
+            vy: (Math.random() - 0.5) * 10,
+            life: 1.0,
+            hue: hue
+        });
+    }
+}
+
+function updatePhysics() {
+    // Smooth Follow (Lerp)
+    const easing = 0.08;
+    const dx = butterfly.targetX - butterfly.x;
+    const dy = butterfly.targetY - butterfly.y;
+    
+    butterfly.x += dx * easing;
+    butterfly.y += dy * easing;
+
+    // Calculate Velocity
+    butterfly.vx = dx * easing;
+    butterfly.vy = dy * easing;
+    
+    const speed = Math.sqrt(butterfly.vx*butterfly.vx + butterfly.vy*butterfly.vy);
+
+    // Orientation Logic
+    if (speed > 1) {
+        const targetAngle = Math.atan2(butterfly.vy, butterfly.vx);
+        let angleDiff = targetAngle - butterfly.angle;
+        while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+        while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+        butterfly.angle += angleDiff * 0.1;
+    }
+
+    // Wing Flap Physics
+    const baseFlap = 0.15;
+    const moveFlap = Math.min(speed * 0.05, 0.8);
+    butterfly.flapSpeed = baseFlap + moveFlap;
+    butterfly.flapPhase += butterfly.flapSpeed;
+
+    // Smooth Color Transition
+    butterfly.colorHue += (butterfly.targetHue - butterfly.colorHue) * 0.05;
+}
+
+function drawButterfly() {
+    ctx.save();
+    ctx.translate(butterfly.x, butterfly.y);
+    ctx.rotate(butterfly.angle + Math.PI/2); 
+
+    const wingY = Math.sin(butterfly.flapPhase);
+    const wingFold = wingY * 0.6; 
+    
+    // -- GLOW --
+    ctx.shadowBlur = 25;
+    ctx.shadowColor = `hsl(${butterfly.colorHue}, 90%, 60%)`;
+
+    const size = 60; 
+
+    // Right Wing
+    ctx.save();
+    ctx.scale(1 - Math.abs(wingFold), 1); 
+    drawWing(ctx, 1, size, butterfly.colorHue);
+    ctx.restore();
+
+    // Left Wing
+    ctx.save();
+    ctx.scale(-(1 - Math.abs(wingFold)), 1); 
+    drawWing(ctx, -1, size, butterfly.colorHue);
+    ctx.restore();
+
+    // Body
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#0a0a0a';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 4, 25, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Antennae
+    ctx.strokeStyle = '#0a0a0a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -20);
+    ctx.quadraticCurveTo(5, -35, 10, -40);
+    ctx.moveTo(0, -20);
+    ctx.quadraticCurveTo(-5, -35, -10, -40);
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+function drawWing(ctx, dir, size, hue) {
+    // Wing Pattern Gradient
+    const gradient = ctx.createLinearGradient(0, 0, size * 1.5, size * 1.5);
+    gradient.addColorStop(0, '#050505'); // Very dark base
+    gradient.addColorStop(0.3, `hsl(${hue}, 80%, 30%)`);
+    gradient.addColorStop(0.6, `hsl(${hue}, 90%, 50%)`);
+    gradient.addColorStop(1, `hsl(${hue + 30}, 100%, 75%)`);
+
+    ctx.fillStyle = gradient;
+    ctx.strokeStyle = `rgba(255,255,255,0.4)`;
+    ctx.lineWidth = 1;
+
+    ctx.beginPath();
+    // Top Wing
+    ctx.moveTo(0, -5);
+    ctx.bezierCurveTo(size*0.5, -size*1.2, size*1.5, -size*1.5, size*1.8, -size*0.5);
+    ctx.bezierCurveTo(size*1.6, 0, size*1.2, size*0.5, 0, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bottom Wing
+    ctx.beginPath();
+    ctx.moveTo(0, 5);
+    ctx.bezierCurveTo(size*0.8, size*0.8, size*1.2, size*1.2, size*0.8, size*1.6);
+    ctx.quadraticCurveTo(size*0.2, size*1.5, 0, 15);
+    ctx.fill();
+    ctx.stroke();
+
+    // Wing details
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(size*1.4, -size*0.6, size*0.08, 0, Math.PI*2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(size*0.9, size*1.2, size*0.06, 0, Math.PI*2);
+    ctx.fill();
+}
+
+// Main Loop
+function animate() {
+    ctx.clearRect(0, 0, width, height);
+
+    // Draw Fireflies
+    particles.forEach(p => {
+        p.update();
+        p.draw();
+    });
+
+    updatePhysics();
+    drawButterfly();
+
+    // Update Sparkles
+    for (let i = sparkles.length - 1; i >= 0; i--) {
+        let s = sparkles[i];
+        s.x += s.vx;
+        s.y += s.vy;
+        s.life -= 0.05;
+        
+        ctx.fillStyle = `hsla(${s.hue}, 100%, 70%, ${s.life})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, 3, 0, Math.PI*2);
+        ctx.fill();
+
+        if(s.life <= 0) sparkles.splice(i, 1);
+    }
+
+    requestAnimationFrame(animate);
+}
+
+// Kickoff
+animate();
+
+</script>
+</body>
+</html>
